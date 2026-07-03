@@ -21,7 +21,7 @@ the image.
 
 ```sh
 mkdir -p secrets
-echo "postgres://app_user:YOURPASSWORD@postgres:5432/app_db" > secrets/database_url.txt
+echo "postgres://app_user:YOURPASSWORD@chi-quantum-hr-db:5432/app_db" > secrets/database_url.txt
 echo "YOURPASSWORD"   > secrets/postgres_password.txt
 echo "sk-..."         > secrets/openai_api_key.txt
 echo "sk-ant-..."     > secrets/anthropic_api_key.txt

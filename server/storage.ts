@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { workflows, messages, type Workflow, type InsertWorkflow, type Message, type InsertMessage, type CanvasData } from "@shared/schema";
+import { workflows, messages, hiSessions, type Workflow, type InsertWorkflow, type Message, type InsertMessage, type CanvasData, type HiSession } from "@shared/schema";
 import { eq, desc, asc, count } from "drizzle-orm";
 
 export interface IStorage {
@@ -15,6 +15,8 @@ export interface IStorage {
   getMessagesByWorkflow(workflowId: number): Promise<Message[]>;
   getMessageCountByWorkflow(workflowId: number): Promise<number>;
   createMessage(data: InsertMessage): Promise<Message>;
+  getHiSession(sessionId: string): Promise<HiSession | undefined>;
+  getTotalMessageCountBySession(sessionId: string): Promise<number>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -99,6 +101,22 @@ export class DatabaseStorage implements IStorage {
   async createMessage(data: InsertMessage): Promise<Message> {
     const [message] = await db.insert(messages).values(data).returning();
     return message;
+  }
+
+  async getHiSession(sessionId: string): Promise<HiSession | undefined> {
+    const [row] = await db.select().from(hiSessions).where(eq(hiSessions.id, sessionId));
+    return row;
+  }
+
+  async getTotalMessageCountBySession(sessionId: string): Promise<number> {
+    const userWorkflows = await db.select({ id: workflows.id }).from(workflows).where(eq(workflows.sessionId, sessionId));
+    if (userWorkflows.length === 0) return 0;
+    let total = 0;
+    for (const w of userWorkflows) {
+      const [r] = await db.select({ total: count() }).from(messages).where(eq(messages.workflowId, w.id));
+      total += r?.total ?? 0;
+    }
+    return total;
   }
 }
 

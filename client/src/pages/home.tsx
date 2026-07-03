@@ -39,6 +39,7 @@ import {
   UserRound,
   Lightbulb,
   Globe,
+  History,
 } from "lucide-react";
 import {
   Sheet,
@@ -100,6 +101,8 @@ import { CanvasPopup } from "@/components/home/CanvasPopup";
 import { RoadmapPopup } from "@/components/home/RoadmapPopup";
 import { TutorialDialog } from "@/components/home/TutorialDialog";
 import { ModelSelector } from "@/components/home/ModelSelector";
+import { StepCheckpoint } from "@/components/home/StepCheckpoint";
+import { SessionIntelligenceBadge } from "@/components/home/SessionIntelligenceBadge";
 
 export default function Home() {
   const { toast } = useToast();
@@ -116,6 +119,7 @@ export default function Home() {
   const [showNewWorkflowDialog, setShowNewWorkflowDialog] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<number | null>(null);
   const [showNextStepWarning, setShowNextStepWarning] = useState(false);
+  const [showCheckpoint, setShowCheckpoint] = useState(false);
   const [showPromptSheet, setShowPromptSheet] = useState(false);
   const [newWorkflowMode, setNewWorkflowMode] = useState<"website" | "manual">("manual");
   const [newWorkflowUrl, setNewWorkflowUrl] = useState("");
@@ -130,6 +134,14 @@ export default function Home() {
 
 
   const [newWorkflowModel, setNewWorkflowModel] = useState<string>("claude-sonnet-4-6");
+  const [altPredictEnabled, setAltPredictEnabled] = useState<boolean>(
+    () => localStorage.getItem("chi-hr-alt-predict") !== "false"
+  );
+  const handleAltPredictChange = (val: boolean) => {
+    setAltPredictEnabled(val);
+    localStorage.setItem("chi-hr-alt-predict", val ? "true" : "false");
+  };
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const userScrolledUpRef = useRef(false);
   const scrolledUpAtStreamEndRef = useRef(false);
@@ -151,12 +163,6 @@ export default function Home() {
     queryKey: ["/api/workflows", activeWorkflowId],
     enabled: !!activeWorkflowId,
   });
-
-  useEffect(() => {
-    if (allWorkflows.length > 0 && !activeWorkflowId) {
-      setActiveWorkflowId(allWorkflows[0].id);
-    }
-  }, [allWorkflows, activeWorkflowId]);
 
   useEffect(() => {
     if (workflowDetail) {
@@ -247,6 +253,7 @@ export default function Home() {
           method,
           headers: {
             "X-Session-ID": sessionId,
+            "X-Alt-Predict": altPredictEnabled ? "true" : "false",
             ...(body ? { "Content-Type": "application/json" } : {}),
           },
           body: body ? JSON.stringify(body) : undefined,
@@ -328,7 +335,7 @@ export default function Home() {
         queryClient.invalidateQueries({ queryKey: ["/api/workflows", activeWorkflowId] });
       }
     },
-    [activeWorkflowId]
+    [activeWorkflowId, altPredictEnabled]
   );
 
   const triggerStepIntro = useCallback(
@@ -403,8 +410,7 @@ export default function Home() {
     onSuccess: (_, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ["/api/workflows"] });
       if (activeWorkflowId === deletedId) {
-        const remaining = allWorkflows.filter((w) => w.id !== deletedId);
-        setActiveWorkflowId(remaining.length > 0 ? remaining[0].id : null);
+        setActiveWorkflowId(null);
       }
     },
   });
@@ -526,6 +532,7 @@ export default function Home() {
           </h1>
         </div>
         <div className="flex items-center gap-2">
+          <SessionIntelligenceBadge altPredictEnabled={altPredictEnabled} onAltPredictChange={handleAltPredictChange} />
           {activeWorkflowId && workflowDetail && (
             <ModelSelector
               workflowId={activeWorkflowId}
@@ -547,37 +554,28 @@ export default function Home() {
 
       <div className="flex items-center gap-1 px-3 py-2 border-b bg-white/60 backdrop-blur-sm overflow-x-auto">
         {allWorkflows.map((w) => (
-          <div key={w.id} className="flex items-center shrink-0">
-            <button
-              onClick={() => {
-                setActiveWorkflowId(w.id);
-                setShowCanvas(false);
-              }}
-              data-testid={`tab-workflow-${w.id}`}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors ${w.id === activeWorkflowId
-                ? "bg-white border border-border font-medium shadow-sm"
-                : "text-muted-foreground hover:text-foreground"
-                }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-              <span className="max-w-[80px] sm:max-w-[120px] truncate">{w.title}</span>
-              <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                {Math.min(w.currentStep, 5)}/5
-              </Badge>
-            </button>
-            {w.id === activeWorkflowId && allWorkflows.length > 1 && (
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPendingDeleteId(w.id);
-                }}
+          <div
+            key={w.id}
+            onClick={() => { setActiveWorkflowId(w.id); setShowCanvas(false); }}
+            data-testid={`tab-workflow-${w.id}`}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-sm transition-colors cursor-pointer shrink-0 ${w.id === activeWorkflowId
+              ? "bg-white border border-border font-medium shadow-sm"
+              : "text-muted-foreground hover:text-foreground"
+              }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+            <span className="max-w-[80px] sm:max-w-[120px] truncate">{w.title}</span>
+            <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+              {Math.min(w.currentStep, 5)}/5
+            </Badge>
+            {w.id === activeWorkflowId && (
+              <button
+                onClick={(e) => { e.stopPropagation(); setPendingDeleteId(w.id); }}
                 data-testid={`button-delete-workflow-${w.id}`}
-                className="ml-0.5 w-7 h-7"
+                className="ml-0.5 rounded border border-destructive text-destructive opacity-60 hover:opacity-100 p-0.5"
               >
                 <Trash2 className="w-3 h-3" />
-              </Button>
+              </button>
             )}
           </div>
         ))}
@@ -607,8 +605,9 @@ export default function Home() {
       <div className="flex-1 flex min-h-0">
         <div className="flex-1 flex flex-col min-h-0">
           {!activeWorkflowId ? (
-            <div className="flex-1 flex items-center justify-center p-8">
-              <div className="text-center space-y-6 max-w-md">
+            <div className="flex-1 overflow-y-auto">
+              <div className="min-h-full flex items-center justify-center p-8">
+              <div className="text-center space-y-6 max-w-lg w-full">
                 <div className="w-20 h-20 rounded-full bg-gradient-to-br from-primary/20 to-primary/10 flex items-center justify-center mx-auto shadow-sm">
                   <Sparkles className="w-10 h-10 text-primary" />
                 </div>
@@ -630,6 +629,61 @@ export default function Home() {
                   <Plus className="w-5 h-5" />
                   Start a New Workflow
                 </Button>
+
+                {allWorkflows.length > 0 && (
+                  <div className="pt-4 text-left">
+                    <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-3 flex items-center gap-2">
+                      <History className="w-3.5 h-3.5" />
+                      Recent Workflows
+                    </p>
+                    <div className="space-y-2">
+                      {allWorkflows.map((w) => (
+                        <div
+                          key={w.id}
+                          className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-lg border bg-white/70 hover:bg-white hover:shadow-sm transition-all text-left group"
+                        >
+                          <button
+                            className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                            onClick={() => { setActiveWorkflowId(w.id); setShowCanvas(false); }}
+                          >
+                            <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center shrink-0">
+                              <MessageSquare className="w-4 h-4 text-primary" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium truncate">{w.title}</p>
+                              <p className="text-xs text-muted-foreground">Step {Math.min(w.currentStep, 5)} of 5</p>
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex gap-0.5">
+                              {[1,2,3,4,5].map((s) => (
+                                <div
+                                  key={s}
+                                  className={`w-1.5 h-4 rounded-sm ${s <= Math.min(w.currentStep, 5) ? "bg-primary" : "bg-muted"}`}
+                                />
+                              ))}
+                            </div>
+                            <button
+                              onClick={() => { setActiveWorkflowId(w.id); setShowCanvas(false); }}
+                              className="p-1"
+                            >
+                              <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-primary transition-colors" />
+                            </button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              onClick={(e) => { e.stopPropagation(); setPendingDeleteId(w.id); }}
+                              className="w-6 h-6 opacity-0 group-hover:opacity-100 border border-destructive text-destructive transition-all"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
               </div>
             </div>
           ) : (
@@ -696,27 +750,35 @@ export default function Home() {
                         />
                       )}
                       {viewingStep === 5 && !isStreaming && displayMessages.length > 0 && (
-                        <div className="flex items-center justify-center gap-3 py-4 mt-2" data-testid="popup-buttons">
-                          {canvasData && (
+                        <div className="flex flex-col items-center gap-3 py-4 mt-2" data-testid="popup-buttons">
+                          <div className="flex items-start gap-3 max-w-xl w-full bg-primary/5 border border-primary/15 rounded-lg px-4 py-3">
+                            <Map className="w-4 h-4 text-primary mt-0.5 shrink-0" />
+                            <p className="text-sm text-muted-foreground leading-relaxed">
+                              Your implementation roadmap is ready. Open it to review the phased action plan, owners, and timelines — and download it as a PDF to share with your team.
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            {canvasData && (
+                              <Button
+                                variant="outline"
+                                onClick={() => setShowCanvas(true)}
+                                data-testid="button-open-canvas-popup"
+                                className="gap-2"
+                              >
+                                <LayoutGrid className="w-4 h-4" />
+                                View Business Model Canvas
+                              </Button>
+                            )}
                             <Button
                               variant="outline"
-                              onClick={() => setShowCanvas(true)}
-                              data-testid="button-open-canvas-popup"
+                              onClick={() => setShowRoadmap(true)}
+                              data-testid="button-open-roadmap-popup"
                               className="gap-2"
                             >
-                              <LayoutGrid className="w-4 h-4" />
-                              View Business Model Canvas
+                              <Map className="w-4 h-4" />
+                              View Implementation Roadmap
                             </Button>
-                          )}
-                          <Button
-                            variant="outline"
-                            onClick={() => setShowRoadmap(true)}
-                            data-testid="button-open-roadmap-popup"
-                            className="gap-2"
-                          >
-                            <Map className="w-4 h-4" />
-                            View Implementation Roadmap
-                          </Button>
+                          </div>
                         </div>
                       )}
                     </>
@@ -746,7 +808,7 @@ export default function Home() {
                             : "text-muted-foreground"}`}
                           onClick={() => {
                             if (isNextStepReady) {
-                              handleAdvanceStep(currentStep + 1);
+                              setShowCheckpoint(true);
                             } else {
                               setShowNextStepWarning(true);
                             }
@@ -777,8 +839,7 @@ export default function Home() {
                         disabled={isStreaming || isPretending}
                         title="Playtester: generate a user message and send it"
                         data-testid="button-pretend-user"
-                        className="shrink-0 gap-1.5 text-muted-foreground"
-                        size="sm"
+                        className="shrink-0 gap-1.5 text-muted-foreground h-[44px] px-3"
                       >
                         {isPretending ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -791,6 +852,7 @@ export default function Home() {
                         onClick={() => sendMessage()}
                         disabled={!inputValue.trim() || isStreaming}
                         data-testid="button-send"
+                        className="h-[44px] px-4"
                       >
                         {isStreaming ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -872,13 +934,29 @@ export default function Home() {
                   }}
                 >
                   <Sparkles className="w-4 h-4 shrink-0 text-amber-500" />
-                  {prompt}
+                  <span className="whitespace-normal break-words text-left min-w-0">{prompt}</span>
                 </Button>
               ))}
             </div>
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* Checkpoint — fires when step is complete and ready to advance */}
+      {activeWorkflowId && (
+        <StepCheckpoint
+          open={showCheckpoint}
+          currentStep={currentStep}
+          workflowId={activeWorkflowId}
+          messageCount={visibleMessages.length}
+          altPredictEnabled={altPredictEnabled}
+          onConfirm={() => {
+            setShowCheckpoint(false);
+            handleAdvanceStep(currentStep + 1);
+          }}
+          onCancel={() => setShowCheckpoint(false)}
+        />
+      )}
 
       <AlertDialog open={showNextStepWarning} onOpenChange={setShowNextStepWarning}>
         <AlertDialogContent>
@@ -893,7 +971,7 @@ export default function Home() {
             <AlertDialogAction
               onClick={() => {
                 setShowNextStepWarning(false);
-                handleAdvanceStep(currentStep + 1);
+                setShowCheckpoint(true);
               }}
             >
               Proceed anyway

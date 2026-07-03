@@ -1,4 +1,4 @@
-import { pgTable, serial, integer, text, timestamp, jsonb } from "drizzle-orm/pg-core";
+import { pgTable, serial, integer, text, timestamp, jsonb, real } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { sql } from "drizzle-orm";
@@ -43,6 +43,22 @@ export const messages = pgTable("messages", {
   step: integer("step").notNull().default(1),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
+
+// Hybrid intelligence session — tracks per-session behaviour signals
+// used to adapt scaffold level, trust mode, and long-term grounding.
+export const hiSessions = pgTable("hi_sessions", {
+  id: text("id").primaryKey(),
+  workflowCount: integer("workflow_count").notNull().default(0),
+  avgTurnsPerStep: real("avg_turns_per_step").notNull().default(5.0),
+  trustMode: text("trust_mode").notNull().default("collaborative"),
+  scaffoldLevel: text("scaffold_level").notNull().default("detailed"),
+  sessionContext: text("session_context").notNull().default(""),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export type HiSession = typeof hiSessions.$inferSelect;
+export type InsertHiSession = z.infer<ReturnType<typeof createInsertSchema<typeof hiSessions>>>;
 
 export const insertWorkflowSchema = createInsertSchema(workflows).omit({
   id: true,

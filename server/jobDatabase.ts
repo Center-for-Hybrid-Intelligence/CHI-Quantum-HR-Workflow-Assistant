@@ -26,6 +26,32 @@ const DB_PATH = getDbPath();
 let _contextCache: string | null = null;
 let _loadPromise: Promise<string> | null = null;
 
+export interface MarketInsight {
+  label: string;
+  value: string;
+  detail: string;
+}
+
+// Cached structured stats built alongside the text summary.
+let _insightCache: MarketInsight[] | null = null;
+
+/** Returns structured market insight cards relevant to a given step. */
+export function getStructuredInsights(step: number): MarketInsight[] {
+  if (!_insightCache) return [];
+  // Return the subset most relevant to the current step
+  const stepMap: Record<number, number[]> = {
+    1: [0, 1, 2],      // role distribution, sector split, top pillar
+    2: [3, 4, 5],      // degree requirements, domains, company sizes
+    3: [6, 7, 8],      // top countries, continents, pillar hardware
+    4: [0, 3, 6],      // mixed for optimization context
+    5: [1, 4, 7],      // mixed for strategy context
+  };
+  const indices = stepMap[step] ?? [0, 1, 2];
+  return indices
+    .map((i) => _insightCache![i])
+    .filter(Boolean);
+}
+
 /** Returns the quantum-job market summary string, or "" if unavailable. */
 export function getQuantumJobContext(): Promise<string> {
   if (_loadPromise) return _loadPromise;
@@ -48,14 +74,16 @@ async function _load(): Promise<string> {
     const ws = wb.Sheets[wb.SheetNames[0]];
     const rows: Record<string, unknown>[] = XLSX.utils.sheet_to_json(ws);
 
-    _contextCache = _buildSummary(rows);
+    const result = _buildSummary(rows);
+    _contextCache = result.summary;
+    _insightCache = result.insights;
     console.log(`[jobDatabase] Loaded ${rows.length} quantum job listings.`);
     return _contextCache;
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.warn(`[jobDatabase] Quantum job database unavailable: ${msg}`);
     _contextCache = "";
-    return _contextCache;
+    return "";
   }
 }
 
@@ -71,7 +99,7 @@ function _top(
     .join("\n");
 }
 
-function _buildSummary(rows: Record<string, unknown>[]): string {
+function _buildSummary(rows: Record<string, unknown>[]): { summary: string; insights: MarketInsight[] } {
   const total = rows.length;
 
   const role: Record<string, number> = {};
@@ -113,8 +141,73 @@ function _buildSummary(rows: Record<string, unknown>[]): string {
 
   const industryPct = Math.round(((total - academicCount) * 100) / total);
   const academicPct = Math.round((academicCount * 100) / total);
+  const domainTotal = Object.values(degreeDomain).reduce((a, b) => a + b, 0);
 
-  return `\
+  const topRoles = Object.entries(role).sort(([, a], [, b]) => b - a).slice(0, 3);
+  const topCountries = Object.entries(country).sort(([, a], [, b]) => b - a).slice(0, 3);
+  const topDegrees = Object.entries(degree).sort(([, a], [, b]) => b - a).slice(0, 3);
+  const topSizes = Object.entries(size).sort(([, a], [, b]) => b - a).slice(0, 3);
+  const topDomains = Object.entries(degreeDomain).sort(([, a], [, b]) => b - a).slice(0, 3);
+  const topContinents = Object.entries(continent).sort(([, a], [, b]) => b - a).slice(0, 3);
+
+  const insights: MarketInsight[] = [
+    // index 0 — top role
+    topRoles[0] ? {
+      label: "Most common role",
+      value: topRoles[0][0],
+      detail: `${Math.round((topRoles[0][1] * 100) / total)}% of ${total.toLocaleString()} listings`,
+    } : null,
+    // index 1 — sector split
+    {
+      label: "Industry vs academic",
+      value: `${industryPct}% industry`,
+      detail: `${total - academicCount} private-sector listings vs ${academicCount} academic`,
+    },
+    // index 2 — top pillar
+    {
+      label: "Largest tech pillar",
+      value: "Computation & Simulation",
+      detail: `${Math.round((pComp * 100) / total)}% of listings (${pComp.toLocaleString()})`,
+    },
+    // index 3 — top degree
+    topDegrees[0] ? {
+      label: "Most required degree",
+      value: topDegrees[0][0],
+      detail: `${Math.round((topDegrees[0][1] * 100) / total)}% of listings`,
+    } : null,
+    // index 4 — top domain
+    topDomains[0] ? {
+      label: "Top degree domain",
+      value: topDomains[0][0],
+      detail: `${Math.round((topDomains[0][1] * 100) / domainTotal)}% of domain mentions`,
+    } : null,
+    // index 5 — top company size
+    topSizes[0] ? {
+      label: "Most common company size",
+      value: topSizes[0][0],
+      detail: `${Math.round((topSizes[0][1] * 100) / total)}% of listings`,
+    } : null,
+    // index 6 — top country
+    topCountries[0] ? {
+      label: "Top hiring country",
+      value: topCountries[0][0],
+      detail: `${Math.round((topCountries[0][1] * 100) / total)}% of listings`,
+    } : null,
+    // index 7 — top continent
+    topContinents[0] ? {
+      label: "Top hiring region",
+      value: topContinents[0][0],
+      detail: `${Math.round((topContinents[0][1] * 100) / total)}% of listings`,
+    } : null,
+    // index 8 — hardware pillar
+    {
+      label: "Hardware & Materials pillar",
+      value: `${Math.round((pHW * 100) / total)}% of listings`,
+      detail: `${pHW.toLocaleString()} roles focused on hardware`,
+    },
+  ].filter((x): x is MarketInsight => x !== null);
+
+  const summary = `\
 QUANTUM COMPUTING JOB MARKET DATABASE (${total.toLocaleString()} verified listings — cite these numbers when making comparisons):
 
 JOB ROLE DISTRIBUTION:
@@ -128,7 +221,7 @@ DEGREE LEVEL REQUIRED:
 ${_top(degree, total, 6)}
 
 DEGREE DOMAINS (fields of study mentioned):
-${_top(degreeDomain, Object.values(degreeDomain).reduce((a, b) => a + b, 0), 8)}
+${_top(degreeDomain, domainTotal, 8)}
 
 TOP HIRING COUNTRIES:
 ${_top(country, total, 8)}
@@ -148,4 +241,6 @@ ${_top(size, total, 6)}
 USAGE INSTRUCTIONS: When making any claim about market norms, cite specific numbers from \
 this database (e.g. "our database shows X% of listings require…"). \
 Never invent statistics not present here.`;
+
+  return { summary, insights };
 }

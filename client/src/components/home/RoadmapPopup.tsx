@@ -1,8 +1,11 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Map, Cpu, UserCheck, Handshake } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Map, Cpu, UserCheck, Handshake, Download } from "lucide-react";
 import type { Message } from "@shared/schema";
 import { MarkdownContent } from "./MarkdownContent";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 
 export interface RoadmapItem {
     phase: string;
@@ -116,6 +119,12 @@ export function TypeBadge({ type }: { type: "ai" | "human" | "hybrid" }) {
     );
 }
 
+const TYPE_COLORS: Record<"ai" | "human" | "hybrid", [number, number, number]> = {
+    ai: [109, 40, 217],
+    human: [14, 116, 144],
+    hybrid: [180, 83, 9],
+};
+
 export function RoadmapPopup({ messages, open, onOpenChange }: { messages: Message[]; open: boolean; onOpenChange: (open: boolean) => void }) {
     const step5Messages = messages.filter((m) => m.step === 5 && m.role === "assistant");
 
@@ -131,10 +140,92 @@ export function RoadmapPopup({ messages, open, onOpenChange }: { messages: Messa
     const phaseGroups = groupByPhase(roadmapItems);
     const hasVisualRoadmap = roadmapItems.length > 0;
 
+    function downloadAsPDF() {
+        const doc = new jsPDF({ orientation: "landscape", unit: "pt", format: "a4" });
+        const pageW = doc.internal.pageSize.getWidth();
+
+        // Title
+        doc.setFontSize(18);
+        doc.setTextColor(30, 30, 30);
+        doc.text("Implementation Roadmap", pageW / 2, 40, { align: "center" });
+
+        // Legend row
+        const legendY = 58;
+        doc.setFontSize(8);
+        const legendItems: Array<{ label: string; color: [number, number, number] }> = [
+            { label: "AI-driven", color: TYPE_COLORS.ai },
+            { label: "Human-driven", color: TYPE_COLORS.human },
+            { label: "Hybrid", color: TYPE_COLORS.hybrid },
+        ];
+        let lx = 40;
+        for (const { label, color } of legendItems) {
+            doc.setFillColor(...color);
+            doc.circle(lx + 4, legendY - 1, 4, "F");
+            doc.setTextColor(80, 80, 80);
+            doc.text(label, lx + 12, legendY + 3);
+            lx += 80;
+        }
+
+        let cursorY = legendY + 20;
+
+        phaseGroups.forEach((group, gi) => {
+            // Phase heading
+            if (cursorY > doc.internal.pageSize.getHeight() - 80) {
+                doc.addPage();
+                cursorY = 40;
+            }
+            doc.setFontSize(11);
+            doc.setTextColor(30, 30, 30);
+            doc.setFillColor(240, 240, 255);
+            doc.roundedRect(40, cursorY - 12, pageW - 80, 18, 3, 3, "F");
+            doc.text(`${gi + 1}. ${group.phase}`, 50, cursorY);
+            cursorY += 8;
+
+            autoTable(doc, {
+                startY: cursorY,
+                margin: { left: 40, right: 40 },
+                head: [["Action", "Timeline", "Type", "Owner", "Dependencies"]],
+                body: group.items.map((item) => [
+                    item.action,
+                    item.timeline || "—",
+                    TYPE_CONFIG[item.type].label,
+                    item.owner || "—",
+                    item.dependencies || "—",
+                ]),
+                styles: { fontSize: 8.5, cellPadding: 5, overflow: "linebreak" },
+                headStyles: { fillColor: [55, 65, 81], textColor: 255, fontStyle: "bold" },
+                columnStyles: {
+                    0: { cellWidth: "auto" },
+                    1: { cellWidth: 70 },
+                    2: { cellWidth: 80 },
+                    3: { cellWidth: 80 },
+                    4: { cellWidth: 100 },
+                },
+                didParseCell(data) {
+                    if (data.section === "body" && data.column.index === 2) {
+                        const type = group.items[data.row.index]?.type;
+                        if (type) {
+                            const [r, g, b] = TYPE_COLORS[type];
+                            data.cell.styles.textColor = [r, g, b];
+                            data.cell.styles.fontStyle = "bold";
+                        }
+                    }
+                },
+                didDrawPage(data) {
+                    cursorY = (data.cursor?.y ?? cursorY) + 16;
+                },
+            });
+
+            cursorY = (doc as any).lastAutoTable.finalY + 20;
+        });
+
+        doc.save("implementation-roadmap.pdf");
+    }
+
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent className="max-w-6xl w-[96vw] h-[90vh] flex flex-col p-0" data-testid="roadmap-popup">
-                <DialogHeader className="px-4 sm:px-6 pt-5 pb-4 border-b shrink-0">
+                <DialogHeader className="pl-4 sm:pl-6 pr-12 pt-5 pb-4 border-b shrink-0">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                         <div className="flex items-center gap-3">
                             <div className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
@@ -146,6 +237,17 @@ export function RoadmapPopup({ messages, open, onOpenChange }: { messages: Messa
                             {(["ai", "human", "hybrid"] as const).map((type) => (
                                 <TypeBadge key={type} type={type} />
                             ))}
+                            {hasVisualRoadmap && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={downloadAsPDF}
+                                    className="gap-1.5 text-xs h-7 px-2.5"
+                                >
+                                    <Download className="w-3.5 h-3.5" />
+                                    Download PDF
+                                </Button>
+                            )}
                         </div>
                     </div>
                 </DialogHeader>

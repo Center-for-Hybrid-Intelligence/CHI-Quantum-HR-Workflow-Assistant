@@ -5,7 +5,8 @@ import { storage } from "./storage";
 import type { CanvasData } from "@shared/schema";
 import { MODEL_OPTIONS } from "@shared/schema";
 import { streamChat, generateMessage } from "./llm";
-import { getQuantumJobContext } from "./jobDatabase";
+import { getQuantumJobContext, getStructuredInsights } from "./jobDatabase";
+import { getOrCreateSession, recordWorkflowCompleted, buildHybridIntelligencePrompt, type SessionData } from "./userModel";
 
 // Extend Express Request to carry the validated session ID
 declare module "express-serve-static-core" {
@@ -333,11 +334,18 @@ async function buildChatHistory(
   currentStep: number,
   companyUrl?: string | null,
   canvasData?: CanvasData | null,
+  session?: SessionData | null,
+  altPredict = true,
 ): Promise<{ role: "system" | "user" | "assistant"; content: string }[]> {
   const history: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: MASTER_SYSTEM_PROMPT },
     { role: "system", content: STEP_SYSTEM_PROMPTS[currentStep] ?? STEP_SYSTEM_PROMPTS[1] },
   ];
+
+  // Hybrid intelligence layer — adaptive scaffolding, trust mode, source markers, etc.
+  if (session) {
+    history.push({ role: "system", content: buildHybridIntelligencePrompt(session, altPredict) });
+  }
 
   // Inject quantum job market data so the AI can ground its suggestions in
   // real-world data.  The context is loaded once at startup and cached.
@@ -406,6 +414,17 @@ export async function registerRoutes(
           error: `Maximum of ${MAX_WORKFLOWS_PER_SESSION} workflows per session reached. Delete an existing workflow to create a new one.`,
         });
       }
+
+      // When creating a new workflow, record completed previous ones in the user model
+      // so long-term grounding and scaffolding adapt for the new workflow.
+      if (existing.length > 0) {
+        const totalMsgs = await storage.getTotalMessageCountBySession(req.sessionId);
+        const summary = existing
+          .map((w) => `"${w.title}" (reached Step ${w.currentStep}/5)`)
+          .join(", ");
+        recordWorkflowCompleted(req.sessionId, totalMsgs, summary).catch(() => {});
+      }
+
       const { title, workflowName, selectedModel } = req.body;
       const workflow = await storage.createWorkflow({
         sessionId: req.sessionId,
@@ -434,6 +453,22 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error updating step:", error);
       res.status(500).json({ error: "Failed to update step" });
+    }
+  });
+
+  app.patch("/api/workflows/:id/title", requireSession, async (req, res) => {
+    try {
+      const id = parseInt(req.params["id"] as string);
+      if (!await getOwnedWorkflow(id, req.sessionId, res)) return;
+      const { title } = req.body;
+      if (!title || typeof title !== "string" || !title.trim()) {
+        return res.status(400).json({ error: "Title is required" });
+      }
+      const workflow = await storage.updateWorkflowTitle(id, title.trim().slice(0, 80));
+      res.json(workflow);
+    } catch (error) {
+      console.error("Error updating title:", error);
+      res.status(500).json({ error: "Failed to update title" });
     }
   });
 
@@ -477,10 +512,14 @@ export async function registerRoutes(
       }
 
       const allMessages = await storage.getMessagesByWorkflow(workflowId);
+      const session = await getOrCreateSession(req.sessionId);
+      const altPredict = req.headers["x-alt-predict"] !== "false";
       const chatHistory = await buildChatHistory(
         currentStep,
         workflow.companyUrl,
         workflow.canvasData,
+        session,
+        altPredict,
       );
 
       for (const m of allMessages) {
@@ -564,10 +603,10 @@ export async function registerRoutes(
       const chatHistory: { role: "system" | "user" | "assistant"; content: string }[] = [
         {
           role: "system",
-          content: `You suggest short follow-up prompts for an HR professional using a quantum computing HR workflow assistant (Step ${workflow.currentStep} of 5). Return ONLY a raw JSON array of exactly 3 strings. Each string must be under 8 words. No markdown, no keys, no explanation — just the JSON array.`,
+          content: `You generate short messages that the HR professional (the user) might type next in their conversation with an AI workflow assistant (Step ${workflow.currentStep} of 5). Write each suggestion in the first person as if the user is speaking — they are requests, questions, or instructions directed AT the AI, not responses from it. Examples: "What's the typical salary range?", "Suggest alternative titles", "Add interview questions". Return ONLY a raw JSON array of exactly 3 strings, each under 8 words. No markdown, no keys, no explanation.`,
         },
         ...recent.map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
-        { role: "user", content: "Give 3 short follow-up prompts the user might send next." },
+        { role: "user", content: "Give 3 short messages I (the user) might send next." },
       ];
 
       const raw = await generateMessage("claude-haiku-4-5-20251001", chatHistory);
@@ -633,10 +672,14 @@ export async function registerRoutes(
         });
 
         const allMessages = await storage.getMessagesByWorkflow(workflowId);
+        const session = await getOrCreateSession(req.sessionId);
+        const altPredict = req.headers["x-alt-predict"] !== "false";
         const chatHistory = await buildChatHistory(
           currentStep,
           workflow.companyUrl,
           workflow.canvasData,
+          session,
+          altPredict,
         );
 
         // Override canvas prompt to include BMC update instruction for active chat.
@@ -680,7 +723,32 @@ export async function registerRoutes(
           step: currentStep,
         });
 
-        res.write(`data: ${JSON.stringify({ done: true, canvasUpdated: !!canvas })}\n\n`);
+        // Auto-rename on the first real exchange in step 1 (intro-user + intro-assistant + real-user = 3).
+        let titleUpdated = false;
+        if (currentStep === 1 && /^Workflow \d+$/.test(workflow.title)) {
+          const step1Msgs = allMessages.filter((m) => m.step === 1);
+          if (step1Msgs.length === 3) {
+            try {
+              const namingHistory: { role: "system" | "user" | "assistant"; content: string }[] = [
+                {
+                  role: "system",
+                  content:
+                    "You generate short workflow titles for an HR hiring assistant. Based on the conversation, write a concise title describing the role being hired for. Examples: 'Quantum Engineer at Acme', 'Senior Data Scientist Hire', 'ML Engineer Role'. 3–6 words max. Return ONLY the title — no quotes, no explanation.",
+                },
+                ...step1Msgs.map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+              ];
+              const generated = (await generateMessage("claude-haiku-4-5-20251001", namingHistory)).trim().slice(0, 80);
+              if (generated) {
+                await storage.updateWorkflowTitle(workflowId, generated);
+                titleUpdated = true;
+              }
+            } catch {
+              // Non-critical — proceed without renaming
+            }
+          }
+        }
+
+        res.write(`data: ${JSON.stringify({ done: true, canvasUpdated: !!canvas, titleUpdated })}\n\n`);
         res.end();
       } catch (error) {
         console.error("Error sending message:", error);
@@ -757,6 +825,128 @@ export async function registerRoutes(
 
   app.get("/api/steps", (req, res) => {
     res.json(STEP_NAMES.slice(1).map((name, i) => ({ step: i + 1, name })));
+  });
+
+  // ── Hybrid Intelligence endpoints ─────────────────────────────────────────
+
+  // Returns session-level signals used by the frontend to adapt UI elements.
+  app.get("/api/session", requireSession, async (req, res) => {
+    try {
+      const session = await getOrCreateSession(req.sessionId);
+      res.json({
+        workflowCount: session.workflowCount,
+        avgTurnsPerStep: session.avgTurnsPerStep,
+        trustMode: session.trustMode,
+        scaffoldLevel: session.scaffoldLevel,
+        sessionContext: session.sessionContext,
+      });
+    } catch {
+      res.json({ workflowCount: 0, avgTurnsPerStep: 5, trustMode: "collaborative", scaffoldLevel: "detailed", sessionContext: "" });
+    }
+  });
+
+  // Returns structured market insight cards for the current step.
+  app.get("/api/workflows/:id/insights", requireSession, async (req, res) => {
+    try {
+      const workflowId = parseInt(req.params["id"] as string);
+      const workflow = await getOwnedWorkflow(workflowId, req.sessionId, res);
+      if (!workflow) return;
+      const insights = getStructuredInsights(workflow.currentStep);
+      res.json({ insights });
+    } catch (error) {
+      console.error("Error fetching insights:", error);
+      res.json({ insights: [] });
+    }
+  });
+
+  // Generates a metacognitive reflection: decisions made + one reflection question.
+  // Non-streaming JSON response — used by the step checkpoint dialog.
+  app.post("/api/workflows/:id/reflect", requireSession, async (req, res) => {
+    try {
+      const workflowId = parseInt(req.params["id"] as string);
+      const workflow = await getOwnedWorkflow(workflowId, req.sessionId, res);
+      if (!workflow) return;
+
+      const allMessages = await storage.getMessagesByWorkflow(workflowId);
+      const stepMessages = allMessages.filter((m) => m.step === workflow.currentStep && m.role !== "user");
+      if (stepMessages.length === 0) {
+        return res.json({ summary: "", question: "" });
+      }
+
+      const recentContent = stepMessages
+        .slice(-6)
+        .map((m) => m.content.slice(0, 400))
+        .join("\n---\n");
+
+      const prompt = [
+        {
+          role: "system" as const,
+          content: `You are a metacognitive coach reviewing an HR workflow session.
+Given the AI responses from Step ${workflow.currentStep} below, produce exactly this JSON (no markdown, no extra text):
+{"summary":"3 bullet points (max 15 words each) of key decisions made","question":"one open reflection question (max 20 words) that surfaces uncertainty or hidden assumptions"}`,
+        },
+        {
+          role: "user" as const,
+          content: recentContent,
+        },
+      ];
+
+      const raw = await generateMessage("claude-haiku-4-5-20251001", prompt);
+      try {
+        const parsed = JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0] ?? "{}");
+        res.json({
+          summary: parsed.summary || "",
+          question: parsed.question || "",
+        });
+      } catch {
+        res.json({ summary: "", question: "" });
+      }
+    } catch (error) {
+      console.error("Error generating reflection:", error);
+      res.json({ summary: "", question: "" });
+    }
+  });
+
+  // Returns 3 alternative job-post framings for Step 3 exploration.
+  app.post("/api/workflows/:id/alternatives", requireSession, async (req, res) => {
+    try {
+      const workflowId = parseInt(req.params["id"] as string);
+      const workflow = await getOwnedWorkflow(workflowId, req.sessionId, res);
+      if (!workflow) return;
+
+      const allMessages = await storage.getMessagesByWorkflow(workflowId);
+      const context = allMessages
+        .filter((m) => m.step <= 2)
+        .slice(-10)
+        .map((m) => `${m.role === "user" ? "User" : "AI"}: ${m.content.slice(0, 300)}`)
+        .join("\n");
+
+      const prompt = [
+        {
+          role: "system" as const,
+          content: `You help HR professionals explore different job post framings before committing to one draft.
+Given the hiring context below, produce exactly this JSON array (no markdown, no extra text):
+[
+  {"title":"Technical Focus","tone":"precise and requirements-led","preview":"50-word preview of this framing","rationale":"why choose this"},
+  {"title":"Culture Forward","tone":"values and team-first","preview":"50-word preview","rationale":"why choose this"},
+  {"title":"Impact Driven","tone":"mission and outcomes-first","preview":"50-word preview","rationale":"why choose this"}
+]`,
+        },
+        { role: "user" as const, content: context || "No context yet — generate generic framings." },
+      ];
+
+      const modelId = workflow.selectedModel || "claude-sonnet-4-6";
+      const raw = await generateMessage(modelId, prompt);
+      try {
+        const parsed = JSON.parse(raw.match(/\[[\s\S]*\]/)?.[0] ?? "[]");
+        res.json({ alternatives: Array.isArray(parsed) ? parsed.slice(0, 3) : [] });
+      } catch {
+        res.json({ alternatives: [] });
+      }
+    } catch (error) {
+      console.error("Error generating alternatives:", error);
+      res.json({ alternatives: [] });
+    }
   });
 
   return httpServer;

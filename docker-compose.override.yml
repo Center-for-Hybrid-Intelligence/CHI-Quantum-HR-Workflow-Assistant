@@ -1,5 +1,5 @@
 services:
-  chi-quantum-workflow-assistant:
+  app:
     ports:
       - "5000:5000"
 

@@ -260,7 +260,35 @@ flowchart TD
 
 ---
 
-## 6. Step Readiness Signal
+## 6. Hybrid Intelligence Adaptive Session Model
+
+`server/userModel.ts` tracks per-session behaviour signals (table `hi_sessions`, keyed by the
+`X-Session-ID` header — same session ID used for workflow ownership) and folds them into a system
+prompt block injected into every chat request via `buildChatHistory()`.
+
+```mermaid
+flowchart TD
+    A["Workflow reaches Step 5 or is abandoned <br> (checked on POST /api/workflows)"] --> B["recordWorkflowCompleted(sessionId, totalMsgs, summary)"]
+    B --> C["Update hi_sessions row: <br> workflowCount += 1 <br> avgTurnsPerStep = EMA(α=0.4) <br> sessionContext = last 5 summaries"]
+    C --> D["Recompute trustMode <br> (directive / collaborative / advisory) <br> from avgTurnsPerStep"]
+    C --> E["Recompute scaffoldLevel <br> (detailed / moderate / minimal) <br> from workflowCount"]
+
+    F["Every chat / step-intro request"] --> G["getOrCreateSession(sessionId)"]
+    G --> H["buildHybridIntelligencePrompt(session)"]
+    H --> I["System prompt block: <br> professional grounding · scaffolding level · <br> collaboration mode · prediction-judgment framing · <br> assumption surfacing · source markers ([DB]/[WEB]/[INFER]/[USER])"]
+    I --> J["Injected into buildChatHistory() <br> alongside MASTER_SYSTEM_PROMPT and step prompt"]
+
+    D -.-> G
+    E -.-> G
+```
+
+The frontend surfaces a subset of this state (via `GET /api/session`) in `SessionIntelligenceBadge.tsx`.
+On any DB error, `getOrCreateSession` and `recordWorkflowCompleted` fail soft to a neutral default
+(`collaborative` / `detailed`) rather than blocking the chat request.
+
+---
+
+## 7. Step Readiness Signal
 
 ```mermaid
 flowchart TD

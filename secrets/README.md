@@ -13,9 +13,11 @@ the image.
 |---|---|
 | `database_url.txt` | Full Postgres connection string |
 | `postgres_password.txt` | Password for the Postgres `app_user` account |
-| `openai_api_key.txt` | OpenAI API key |
-| `anthropic_api_key.txt` | Anthropic API key |
-| `gemini_api_key.txt` | Google Gemini API key |
+| `anthropic_api_key.txt` | Anthropic API key — the only LLM provider `server/llm.ts` actually calls |
+
+`docker-compose.prod.yml` only declares those three secrets today. OpenAI/Gemini keys are not
+consumed anywhere in the current code path (see the "Known quirks" section of the root
+`README.md`) — don't bother provisioning them unless that changes.
 
 ## How to create them on the VM
 
@@ -23,9 +25,7 @@ the image.
 mkdir -p secrets
 echo "postgres://app_user:YOURPASSWORD@chi-quantum-hr-db:5432/app_db" > secrets/database_url.txt
 echo "YOURPASSWORD"   > secrets/postgres_password.txt
-echo "sk-..."         > secrets/openai_api_key.txt
 echo "sk-ant-..."     > secrets/anthropic_api_key.txt
-echo "AIza..."        > secrets/gemini_api_key.txt
 chmod 600 secrets/*.txt
 ```
 

@@ -1,5 +1,11 @@
 # Building the HI Workshop App with Replit Agent - Creation Guide
 
+> **Historical document.** This describes the original build of the app's pre-pivot incarnation
+> ("HI Business Model Innovation" workshop tool), not the current CHI Quantum HR Workflow
+> Assistant. Kept for reference on prompting/build technique only — the steps, data model, and
+> features described below do not reflect current behavior. For the current architecture, see
+> [system-diagram.md](system-diagram.md); for the current product, see [USER_GUIDE.md](USER_GUIDE.md).
+
 This document describes how the HI Business Model Innovation Workshop application was built using Replit Agent, including the prompts and sequence of steps used to create it. Use this as a reference for building similar AI-powered workshop applications.
 
 ---

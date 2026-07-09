@@ -1,3 +1,7 @@
+> **Historical document.** Raw prompts from the original pre-pivot build ("HI Business Model
+> Innovation" workshop tool). Superseded by the current CHI Quantum HR Workflow Assistant — see
+> [system-diagram.md](system-diagram.md) and [USER_GUIDE.md](USER_GUIDE.md) for current behavior.
+
 Create an AI chat page with tabs according to this document (HI business model innovation).
 What's important is that, for each prompt corresponding to a workflow, that prompt goes through the 5 steps without losing context. There should be 5 steps inside a conversation rather than some conversations in each step.
 

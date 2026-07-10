@@ -1,3 +1,29 @@
+# Useful Links
+
+- VM path : docker-projects/CHI-Quantum-Workflow-Assistant/CHI-Quantum-HR-Workflow-Assistant/
+- github repo : https://github.com/Center-for-Hybrid-Intelligence/CHI-Quantum-HR-Workflow-Assistant
+- URL : https://staging.hybridintelligence.eu/quantum-workflow-assistant/
+- Localhost URL : localhost:5000/quantum-workflow-assistant
+
+# Localhost :
+
+- First time : Clone the repo with "git clone https://github.com/Center-for-Hybrid-Intelligence/CHI-Quantum-HR-Workflow-Assistant.git"
+- Open Docker
+- Open a terminal in the CHI-Quantum-HR-Workflow-Assistant folder
+- Run "docker compose up -d --build"
+- Go to http://localhost:5000/quantum-workflow-assistant
+
+# VM host / update :
+
+- Connect to the staging VM
+- Go to the right folder with "cd docker-projects/CHI-Quantum-Workflow-Assistant/CHI-Quantum-HR-Workflow-Assistant/"
+- "git pull" if you made changes
+- Run "docker compose -f docker-compose.prod.yml up -d --build"
+- Go to https://staging.hybridintelligence.eu/quantum-workflow-assistant/
+
+
+------
+
 # Introduction
 
 This is the main document regarding the documentation of the Quantum HR Workflow Assistant.
@@ -66,27 +92,6 @@ database/                   processed_offers_230125.xlsx — the quantum job lis
 docs/                        See "Documentation map" below.
 ```
 
-## Getting started (Docker Compose — recommended)
-
-```sh
-cp .env.example .env        # add your Anthropic key
-docker compose up
-```
-
-This builds the `deps` stage (full `node_modules`), mounts the repo for hot reload, and starts Postgres alongside the app on `localhost:5000`. Push the schema once the DB is up:
-
-```sh
-docker compose exec app npm run db:push
-```
-
-## Getting started (bare Node)
-
-```sh
-npm install
-# point DATABASE_URL at a Postgres instance you control
-npm run db:push
-npm run dev          # http://localhost:5000
-```
 
 ## Environment variables
 
